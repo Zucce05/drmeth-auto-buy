@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dr. Meth Auto-Buy
 // @namespace    drmeth-auto-buy
-// @version      1.2.1
+// @version      1.2.2
 // @description  Buys affordable hires and upgrades and optionally speeds up dealer sales in Dr. Meth.
 // @match        https://drmeth.com/game/index
 // @match        https://drmeth.com/game/index.html
@@ -18,7 +18,7 @@
     const buyToggleId = 'drmeth-auto-buy-toggle';
     const checkIntervalMs = 1_000;
     const fastCheckIntervalMs = 100;
-    const masterDealerBatchSize = 500;
+    const masterDealerBatchSize = 50_000;
     const extraSalesPerCheck = 99;
 
     if (!document.getElementById('BUY1') || document.getElementById(buyToggleId)) return;
