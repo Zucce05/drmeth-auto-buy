@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dr. Meth Auto-Buy
 // @namespace    drmeth-auto-buy
-// @version      1.3.0
+// @version      1.4.0
 // @description  Automates hires, upgrades, faster dealer sales, and Star production in Dr. Meth.
 // @match        https://drmeth.com/game/index
 // @match        https://drmeth.com/game/index.html
@@ -25,12 +25,13 @@
     const coresPerBatch = 500;
     const starLocation = 11;
     const cookLocations = [2, 3, 4, 5, 6, 7, 8, 9, 10, starLocation, 13, 14];
+    const starsModes = ['Off', 'Balance', 'Max'];
 
     if (!document.getElementById('BUY1') || document.getElementById(buyToggleId)) return;
 
     let buyPaused = localStorage.getItem(buyStorageKey) === '1';
     let sellEnabled = localStorage.getItem(sellStorageKey) === '1';
-    let starsEnabled = localStorage.getItem(starsStorageKey) === '1';
+    let starsMode = starsModes[Number(localStorage.getItem(starsStorageKey))] ?? 'Off';
     let nextStarsCheck = 0;
     const controls = document.createElement('div');
     controls.style.cssText = [
@@ -51,12 +52,12 @@
     const buyToggle = createToggle(buyToggleId);
     const sellToggle = createToggle('drmeth-auto-sell-toggle');
     const starsToggle = createToggle('drmeth-auto-stars-toggle');
-    starsToggle.title = 'Checks every 15 minutes and buys Stars and Cores to keep up with dealer demand.';
+    starsToggle.title = 'Click to cycle Off, Balance, and Max. Max buys staffed Stars every 15 minutes and pauses automatic hires.';
 
     function updateToggles() {
         buyToggle.textContent = buyPaused ? 'Auto-buy: Paused' : 'Auto-buy: On';
         sellToggle.textContent = sellEnabled ? 'Auto-sell: On' : 'Auto-sell: Off';
-        starsToggle.textContent = starsEnabled ? 'Auto-stars: On' : 'Auto-stars: Off';
+        starsToggle.textContent = `Auto-stars: ${starsMode}`;
     }
 
     buyToggle.addEventListener('click', () => {
@@ -70,9 +71,10 @@
         updateToggles();
     });
     starsToggle.addEventListener('click', () => {
-        starsEnabled = !starsEnabled;
+        const nextMode = (starsModes.indexOf(starsMode) + 1) % starsModes.length;
+        starsMode = starsModes[nextMode];
         nextStarsCheck = 0;
-        localStorage.setItem(starsStorageKey, starsEnabled ? '1' : '0');
+        localStorage.setItem(starsStorageKey, String(nextMode));
         updateToggles();
     });
     updateToggles();
@@ -92,7 +94,7 @@
     }
 
     function buyMasterDealers() {
-        if (buyPaused || !game.people?.[0] || typeof game.buyp !== 'function') return;
+        if (buyPaused || starsMode === 'Max' || !game.people?.[0] || typeof game.buyp !== 'function') return;
 
         const [, , cost, , achievements] = game.people[0];
         if (!(game.cnt > cost && game.accomps >= achievements)) return;
@@ -119,32 +121,38 @@
         }
     }
 
-    function balanceStarProduction() {
-        if (!starsEnabled || game.loaded !== 1) return;
+    function buyStarsAndCores() {
+        if (starsMode === 'Off' || game.loaded !== 1) return;
         const now = Date.now();
         if (now < nextStarsCheck) return;
         nextStarsCheck = now + starsCheckIntervalMs;
 
         const star = game.houses?.[starLocation];
-        if (!star || dealerSalesPaused() || typeof game.workers !== 'function' ||
-            typeof game.buyh !== 'function' || typeof game.buy !== 'function') return;
+        if (!star || typeof game.buyh !== 'function' || typeof game.buy !== 'function') return;
 
-        // Production and dealer demand share the same grams-per-worker factor in the game.
-        // Compare the normal cook rate with full dealer demand, even if inventory is empty.
-        const upgrades = game.upgrades;
-        const dealBonus = upgrades[2][3] + 2 * upgrades[10][3] + 3 * upgrades[12][3] +
-            upgrades[8][3] + upgrades[9][3];
-        const salesPerTick = sellEnabled ? 1 + extraSalesPerCheck : 1;
-        const demand = game.workers(1) * (1 + dealBonus / 10) * salesPerTick;
-        if (!(demand > 0)) return;
+        let shortfall = Infinity;
+        if (starsMode === 'Balance') {
+            if (dealerSalesPaused() || typeof game.workers !== 'function') return;
 
-        let production = cookLocations.reduce((total, location) => total + game.workers(location), 0);
+            // Production and dealer demand share the same grams-per-worker factor in the game.
+            // Compare the normal cook rate with full dealer demand, even if inventory is empty.
+            const upgrades = game.upgrades;
+            const dealBonus = upgrades[2][3] + 2 * upgrades[10][3] + 3 * upgrades[12][3] +
+                upgrades[8][3] + upgrades[9][3];
+            const salesPerTick = sellEnabled ? 1 + extraSalesPerCheck : 1;
+            const demand = game.workers(1) * (1 + dealBonus / 10) * salesPerTick;
+            if (!(demand > 0)) return;
+
+            const production = cookLocations.reduce((total, location) => total + game.workers(location), 0);
+            shortfall = demand - production;
+        }
+
         let starRow = game.houseorder.findIndex(location => Number(location) === starLocation) + 1;
         const starCost = game.pcosts[starLocation];
         const coreCost = star[9];
 
         for (let purchased = 0; purchased < coresPerBatch; purchased++) {
-            if (production > demand || !(game.cnt >= coreCost)) return;
+            if (shortfall < 0 || !(game.cnt >= coreCost)) return;
             if (star[3] >= star[1] * star[4]) {
                 if (!starRow && game.houseorder.length >= 5) return;
                 if (!(game.cnt > starCost && game.cnt - starCost >= coreCost)) return;
@@ -160,11 +168,11 @@
             const previousCores = star[3];
             game.buy(starRow);
             if (!(star[3] > previousCores)) return;
-            production += (star[3] - previousCores) * star[11];
+            shortfall -= (star[3] - previousCores) * star[11];
         }
 
         // Continue a large purchase on the next fast tick to keep the game responsive.
-        if (production <= demand) nextStarsCheck = 0;
+        if (shortfall >= 0) nextStarsCheck = 0;
     }
 
     function buyUpgrade() {
@@ -191,12 +199,12 @@
 
     window.setInterval(() => {
         if (buyPaused || !Array.isArray(game.people) || !Array.isArray(game.upgrades)) return;
-        findAffordableOneTimeHire()?.click();
+        if (starsMode !== 'Max') findAffordableOneTimeHire()?.click();
         buyUpgrade();
     }, checkIntervalMs);
     window.setInterval(() => {
         sellGrams();
-        balanceStarProduction();
+        buyStarsAndCores();
         buyMasterDealers();
     }, fastCheckIntervalMs);
 })();
