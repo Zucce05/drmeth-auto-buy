@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dr. Meth Auto-Buy
 // @namespace    drmeth-auto-buy
-// @version      1.4.0
+// @version      1.4.1
 // @description  Automates hires, upgrades, faster dealer sales, and Star production in Dr. Meth.
 // @match        https://drmeth.com/game/index
 // @match        https://drmeth.com/game/index.html
@@ -21,7 +21,7 @@
     const fastCheckIntervalMs = 100;
     const masterDealerBatchSize = 50_000;
     const extraSalesPerCheck = 99;
-    const starsCheckIntervalMs = 15 * 60 * 1_000;
+    const balanceCheckIntervalMs = 15 * 60 * 1_000;
     const coresPerBatch = 500;
     const starLocation = 11;
     const cookLocations = [2, 3, 4, 5, 6, 7, 8, 9, 10, starLocation, 13, 14];
@@ -32,7 +32,7 @@
     let buyPaused = localStorage.getItem(buyStorageKey) === '1';
     let sellEnabled = localStorage.getItem(sellStorageKey) === '1';
     let starsMode = starsModes[Number(localStorage.getItem(starsStorageKey))] ?? 'Off';
-    let nextStarsCheck = 0;
+    let nextBalanceCheck = 0;
     const controls = document.createElement('div');
     controls.style.cssText = [
         'position:fixed', 'right:12px', 'bottom:12px', 'z-index:1000', 'display:flex', 'gap:6px',
@@ -52,7 +52,7 @@
     const buyToggle = createToggle(buyToggleId);
     const sellToggle = createToggle('drmeth-auto-sell-toggle');
     const starsToggle = createToggle('drmeth-auto-stars-toggle');
-    starsToggle.title = 'Click to cycle Off, Balance, and Max. Max buys staffed Stars every 15 minutes and pauses automatic hires.';
+    starsToggle.title = 'Click to cycle Off, Balance (15 minutes), and Max (every tick). Max pauses automatic hires.';
 
     function updateToggles() {
         buyToggle.textContent = buyPaused ? 'Auto-buy: Paused' : 'Auto-buy: On';
@@ -73,7 +73,7 @@
     starsToggle.addEventListener('click', () => {
         const nextMode = (starsModes.indexOf(starsMode) + 1) % starsModes.length;
         starsMode = starsModes[nextMode];
-        nextStarsCheck = 0;
+        nextBalanceCheck = 0;
         localStorage.setItem(starsStorageKey, String(nextMode));
         updateToggles();
     });
@@ -123,15 +123,14 @@
 
     function buyStarsAndCores() {
         if (starsMode === 'Off' || game.loaded !== 1) return;
-        const now = Date.now();
-        if (now < nextStarsCheck) return;
-        nextStarsCheck = now + starsCheckIntervalMs;
-
         const star = game.houses?.[starLocation];
         if (!star || typeof game.buyh !== 'function' || typeof game.buy !== 'function') return;
 
         let shortfall = Infinity;
         if (starsMode === 'Balance') {
+            const now = Date.now();
+            if (now < nextBalanceCheck) return;
+            nextBalanceCheck = now + balanceCheckIntervalMs;
             if (dealerSalesPaused() || typeof game.workers !== 'function') return;
 
             // Production and dealer demand share the same grams-per-worker factor in the game.
@@ -171,8 +170,8 @@
             shortfall -= (star[3] - previousCores) * star[11];
         }
 
-        // Continue a large purchase on the next fast tick to keep the game responsive.
-        if (shortfall >= 0) nextStarsCheck = 0;
+        // Let a large Balance purchase continue on the next fast tick until the shortfall is filled.
+        if (starsMode === 'Balance' && shortfall >= 0) nextBalanceCheck = 0;
     }
 
     function buyUpgrade() {
