@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Dr. Meth Auto-Buy
 // @namespace    drmeth-auto-buy
-// @version      1.4.1
-// @description  Automates hires, upgrades, faster dealer sales, and Star production in Dr. Meth.
+// @version      1.5.0
+// @description  Automates hires, upgrades, dealer sales, Star production, and purity in Dr. Meth.
 // @match        https://drmeth.com/game/index
 // @match        https://drmeth.com/game/index.html
 // @run-at       document-idle
@@ -16,6 +16,7 @@
     const buyStorageKey = 'drmeth-auto-buy-paused';
     const sellStorageKey = 'drmeth-auto-sell-enabled';
     const starsStorageKey = 'drmeth-auto-stars-enabled';
+    const purityStorageKey = 'drmeth-auto-purity-enabled';
     const buyToggleId = 'drmeth-auto-buy-toggle';
     const checkIntervalMs = 1_000;
     const fastCheckIntervalMs = 100;
@@ -24,6 +25,7 @@
     const balanceCheckIntervalMs = 15 * 60 * 1_000;
     const coresPerBatch = 500;
     const starLocation = 11;
+    const superChemist = 3;
     const cookLocations = [2, 3, 4, 5, 6, 7, 8, 9, 10, starLocation, 13, 14];
     const starsModes = ['Off', 'Balance', 'Max'];
 
@@ -32,10 +34,12 @@
     let buyPaused = localStorage.getItem(buyStorageKey) === '1';
     let sellEnabled = localStorage.getItem(sellStorageKey) === '1';
     let starsMode = starsModes[Number(localStorage.getItem(starsStorageKey))] ?? 'Off';
+    let purityEnabled = localStorage.getItem(purityStorageKey) === '1';
     let nextBalanceCheck = 0;
     const controls = document.createElement('div');
     controls.style.cssText = [
         'position:fixed', 'right:12px', 'bottom:12px', 'z-index:1000', 'display:flex', 'gap:6px',
+        'flex-wrap:wrap', 'justify-content:flex-end', 'max-width:calc(100% - 24px)',
     ].join(';');
 
     function createToggle(id) {
@@ -52,12 +56,15 @@
     const buyToggle = createToggle(buyToggleId);
     const sellToggle = createToggle('drmeth-auto-sell-toggle');
     const starsToggle = createToggle('drmeth-auto-stars-toggle');
-    starsToggle.title = 'Click to cycle Off, Balance (15 minutes), and Max (every tick). Max pauses automatic hires.';
+    const purityToggle = createToggle('drmeth-auto-purity-toggle');
+    starsToggle.title = 'Click to cycle Off, Balance (15 minutes), and Max (every tick). Max pauses Auto-buy hires.';
+    purityToggle.title = 'Times purity clicks and hires the Super Chemist when unlocked and affordable.';
 
     function updateToggles() {
         buyToggle.textContent = buyPaused ? 'Auto-buy: Paused' : 'Auto-buy: On';
         sellToggle.textContent = sellEnabled ? 'Auto-sell: On' : 'Auto-sell: Off';
         starsToggle.textContent = `Auto-stars: ${starsMode}`;
+        purityToggle.textContent = purityEnabled ? 'Auto-purity: On' : 'Auto-purity: Off';
     }
 
     buyToggle.addEventListener('click', () => {
@@ -77,8 +84,13 @@
         localStorage.setItem(starsStorageKey, String(nextMode));
         updateToggles();
     });
+    purityToggle.addEventListener('click', () => {
+        purityEnabled = !purityEnabled;
+        localStorage.setItem(purityStorageKey, purityEnabled ? '1' : '0');
+        updateToggles();
+    });
     updateToggles();
-    controls.append(buyToggle, sellToggle, starsToggle);
+    controls.append(buyToggle, sellToggle, starsToggle, purityToggle);
     document.body.append(controls);
 
     function findAffordableOneTimeHire() {
@@ -108,6 +120,23 @@
 
     function dealerSalesPaused() {
         return game.people?.[1]?.[3] > 0 && Number(game.paused) === 1;
+    }
+
+    function raisePurity() {
+        if (!purityEnabled || game.loaded !== 1) return;
+        const chemist = game.people?.[superChemist];
+        if (!chemist) return;
+
+        const [, , cost, owned, achievements] = chemist;
+        if (owned < 1) {
+            if (game.cnt > cost && game.accomps >= achievements && typeof game.buyp === 'function') {
+                game.buyp(superChemist);
+            }
+            return;
+        }
+
+        // The game clears this flag after a hit. An early click would reset the combo.
+        if (Number(game.comboclick) === 1 && typeof game.clicked === 'function') game.clicked(3);
     }
 
     function sellGrams() {
@@ -203,6 +232,7 @@
     }, checkIntervalMs);
     window.setInterval(() => {
         sellGrams();
+        raisePurity();
         buyStarsAndCores();
         buyMasterDealers();
     }, fastCheckIntervalMs);
